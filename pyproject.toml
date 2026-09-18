@@ -1,0 +1,38 @@
+[build-system]
+requires = ["setuptools>=69", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "cryoverse"
+version = "0.1.0"
+description = "Inference toolkit for representations across cryo-EM observation types and scales"
+readme = "README.md"
+requires-python = ">=3.10"
+license = {file = "LICENSE"}
+dependencies = [
+  "accelerate>=1.7,<2",
+  "cryodata>=0.1.4b4,<0.2",
+  "huggingface-hub>=0.23",
+  "mrcfile>=1.5",
+  "numpy>=1.24",
+  "Pillow>=10",
+  "safetensors>=0.4",
+  "scipy>=1.10",
+  "timm==1.0.15",
+  "torch>=2.2",
+  "tqdm>=4.66",
+]
+
+[project.optional-dependencies]
+test = ["pytest>=8"]
+
+[project.scripts]
+cryoverse = "cryoverse.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["cryoverse*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"
+pythonpath = ["."]

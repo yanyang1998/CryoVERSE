@@ -1,0 +1,3 @@
+# Installs this package and all runtime dependencies declared in pyproject.toml,
+# including CryoData and its cryosparc-tools dependency.
+-e .
