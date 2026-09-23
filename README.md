@@ -25,6 +25,41 @@ By default, commands download released weights from [`Huggingface/cryoVERSE`](ht
 
 `--weights` may also be another Hugging Face repository ID. Use `--filename` and `--revision` when a repository uses a different layout.
 
+### Manual weight download
+
+If automatic download fails because of network or proxy settings, download the required checkpoint from the [CryoVERSE Hugging Face repository](https://huggingface.co/westlake-repl/cryoVERSE/tree/main) in a browser:
+
+- [Encoder `model.safetensors`](https://huggingface.co/westlake-repl/cryoVERSE/blob/main/cryoVERSE/model.safetensors)
+- [Quality ranker `model.safetensors`](https://huggingface.co/westlake-repl/cryoVERSE/blob/main/cryoVERSE_ranker/model.safetensors)
+- [Particle picker `model.pth`](https://huggingface.co/westlake-repl/cryoVERSE/blob/main/cryoVERSE_picker/model.pth)
+
+You can pass the downloaded checkpoint file directly:
+
+```bash
+cryoverse rank /path/to/J123 \
+  --weights /path/to/model.safetensors \
+  --output results/quality_scores.csv
+```
+
+Alternatively, preserve the Hugging Face directory layout locally:
+
+```text
+/path/to/weights/
+├── cryoVERSE/model.safetensors
+├── cryoVERSE_ranker/model.safetensors
+└── cryoVERSE_picker/model.pth
+```
+
+The directory can then be reused for every task:
+
+```bash
+cryoverse features /path/to/J123 --weights /path/to/weights
+cryoverse rank /path/to/J123 --weights /path/to/weights
+cryoverse pick /path/to/micrographs --weights /path/to/weights --particle-diameter 170
+```
+
+For the alternative task-specific scripts, use the same file or directory with `--path_model_proj` instead of `--weights`.
+
 ## Feature extraction
 
 ### CryoSPARC jobs
