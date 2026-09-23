@@ -48,7 +48,14 @@ cryoverse features particles.mrcs \
   --output features.npz
 ```
 
-For micrographs or tilt images, each 2-D plane is tiled and its tile representations are mean-pooled:
+Ordinary particle files use the same CryoData preprocessing as CryoSPARC jobs:
+particles are resized to 224 × 224 with CryoData's native resize policy, converted
+to uint8 per particle, and normalized with the fixed CryoVERSE statistics. The
+same processing is applied to MRC, MRCS, MAP, NumPy, TIFF, PNG, and JPEG inputs.
+
+For micrographs or tilt images, each 2-D plane is first resized with preserved
+aspect ratio so that its shorter side is 3072 pixels. It is then tiled, and its
+tile representations are mean-pooled:
 
 ```bash
 cryoverse features /path/to/tilt_series.mrc \

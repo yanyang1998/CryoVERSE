@@ -8,9 +8,10 @@ from contextlib import nullcontext
 from pathlib import Path
 from typing import Iterable
 
+from cryodata import mrcs_resize, mrcs_to_int8
 import numpy as np
-import torch
 from scipy.ndimage import maximum_filter
+import torch
 from torch.nn import functional as F
 from tqdm import tqdm
 
@@ -37,14 +38,24 @@ def _autocast(device: torch.device, enabled: bool):
     return nullcontext()
 
 
-def robust_scale(image: np.ndarray) -> torch.Tensor:
-    """Map a raw cryo-EM image to [0, 1] as in CryoData ``to_int8``."""
+def _finite_image(image: np.ndarray, source: str | None = None) -> np.ndarray:
+    """Return one finite float32 image, replacing isolated invalid values."""
     image = np.asarray(image, dtype=np.float32)
+    if image.ndim != 2:
+        raise ValueError("Expected a 2-D image, got {}".format(image.shape))
     finite = np.isfinite(image)
     if not finite.any():
-        raise ValueError("Image contains no finite pixels")
+        message = "Image contains no finite pixels"
+        if source is not None:
+            message += ": {}".format(source)
+        raise ValueError(message)
     fill = float(np.median(image[finite]))
-    image = np.nan_to_num(image, nan=fill, posinf=fill, neginf=fill)
+    return np.nan_to_num(image, nan=fill, posinf=fill, neginf=fill)
+
+
+def robust_scale(image: np.ndarray) -> torch.Tensor:
+    """Map a finite image to [0, 1] without resizing or quantization."""
+    image = _finite_image(image)
     low, high = float(image.min()), float(image.max())
     if high <= low:
         return torch.zeros_like(torch.from_numpy(image))
@@ -53,9 +64,36 @@ def robust_scale(image: np.ndarray) -> torch.Tensor:
 
 
 def particle_tensor(image: np.ndarray, size: int = 224) -> torch.Tensor:
-    tensor = robust_scale(image)[None, None]
-    tensor = F.interpolate(tensor, size=(size, size), mode="bilinear", align_corners=False)
-    return ((tensor[0] - DATASET_MEAN) / DATASET_STD).float()
+    """Apply CryoData's resize, uint8 conversion, and validation normalization."""
+    image = _finite_image(image)
+    particles = image[None]
+    if image.shape != (size, size):
+        particles = mrcs_resize(particles, size, size)
+    particles = mrcs_to_int8(particles)
+    tensor = torch.from_numpy(np.asarray(particles[0], dtype=np.float32) / 255.0).unsqueeze(0)
+    return ((tensor - DATASET_MEAN) / DATASET_STD).float()
+
+
+def resize_wide_field(
+    image: np.ndarray,
+    size: int = WIDE_FIELD_SIZE,
+    source: str | None = None,
+) -> np.ndarray:
+    """Resize a wide-field observation so that its shorter side is exactly ``size``."""
+    image = _finite_image(image, source)
+    height, width = image.shape
+    if height <= width:
+        scaled_height = size
+        scaled_width = max(1, round(width * size / height))
+    else:
+        scaled_width = size
+        scaled_height = max(1, round(height * size / width))
+    return F.interpolate(
+        torch.from_numpy(image)[None, None],
+        size=(scaled_height, scaled_width),
+        mode="bilinear",
+        align_corners=False,
+    )[0, 0].numpy()
 
 
 def wide_field_tensor(image: np.ndarray, size: int = NETWORK_SIZE) -> torch.Tensor:
@@ -160,7 +198,8 @@ def extract_features(
             keys.extend(pending_keys)
     else:
         for record in tqdm(read_images(input_path), desc="CryoVERSE features"):
-            tensors = [wide_field_tensor(tile) for _, _, tile in iter_tiles(record.image)]
+            scaled = resize_wide_field(record.image, source=record.key)
+            tensors = [wide_field_tensor(tile) for _, _, tile in iter_tiles(scaled)]
             tile_features = []
             for batch in _batched(tensors, batch_size):
                 with _autocast(device, half):
@@ -217,22 +256,13 @@ def pick_record(
     batch_size: int = 4,
     half: bool = True,
 ) -> list[tuple[float, float, float]]:
-    raw = np.array(record.image, dtype=np.float32, copy=True)
-    finite = np.isfinite(raw)
-    if not finite.any():
-        raise ValueError("Image contains no finite pixels: {}".format(record.key))
-    fill = float(np.median(raw[finite]))
-    raw = np.nan_to_num(raw, nan=fill, posinf=fill, neginf=fill)
+    raw = np.asarray(record.image)
+    if raw.ndim != 2:
+        raise ValueError("Expected a 2-D image, got {} in {}".format(raw.shape, record.key))
     original_height, original_width = raw.shape
     scale = WIDE_FIELD_SIZE / min(original_height, original_width)
-    scaled_height = int(original_height * scale)
-    scaled_width = int(original_width * scale)
-    scaled = F.interpolate(
-        torch.from_numpy(raw)[None, None],
-        size=(scaled_height, scaled_width),
-        mode="bilinear",
-        align_corners=False,
-    )[0, 0].numpy()
+    scaled = resize_wide_field(raw, source=record.key)
+    scaled_height, scaled_width = scaled.shape
 
     tiles = list(iter_tiles(scaled))
     model.to(device).eval()
