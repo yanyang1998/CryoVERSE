@@ -96,11 +96,13 @@ def resize_wide_field(
     )[0, 0].numpy()
 
 
-def wide_field_tensor(image: np.ndarray, size: int = NETWORK_SIZE) -> torch.Tensor:
+def wide_field_tensor(
+    image: np.ndarray, size: int = NETWORK_SIZE, *, unbiased_std: bool = True
+) -> torch.Tensor:
     tensor = torch.from_numpy(np.array(image, dtype=np.float32, copy=True))[None, None]
     tensor = F.interpolate(tensor, size=(size, size), mode="bilinear", align_corners=False)[0]
     tensor = torch.nan_to_num(tensor)
-    return ((tensor - tensor.mean()) / tensor.std().clamp_min(1e-6)).float()
+    return ((tensor - tensor.mean()) / tensor.std(unbiased=unbiased_std).clamp_min(1e-6)).float()
 
 
 def window_starts(length: int, window: int = TILE_SIZE, stride: int = TILE_STRIDE) -> list[int]:
@@ -197,9 +199,14 @@ def extract_features(
             features.extend(output.float().cpu().numpy())
             keys.extend(pending_keys)
     else:
+        # The Cryo-ET tilt protocol uses the population standard deviation.
+        unbiased_std = input_type != "tilts"
         for record in tqdm(read_images(input_path), desc="CryoVERSE features"):
             scaled = resize_wide_field(record.image, source=record.key)
-            tensors = [wide_field_tensor(tile) for _, _, tile in iter_tiles(scaled)]
+            tensors = [
+                wide_field_tensor(tile, unbiased_std=unbiased_std)
+                for _, _, tile in iter_tiles(scaled)
+            ]
             tile_features = []
             for batch in _batched(tensors, batch_size):
                 with _autocast(device, half):
